@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GLB → USDZ</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #0f1117; color: #e6e6e6;
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  .card {
+    background: #1a1d27; border: 1px solid #2a2e3d; border-radius: 16px;
+    padding: 32px; width: 100%; max-width: 480px;
+  }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #8b90a0; font-size: 14px; margin-bottom: 24px; }
+  label { font-size: 12px; color: #8b90a0; display: block; margin-bottom: 6px; }
+  input[type=text] {
+    width: 100%; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid #2a2e3d; background: #12141c; color: #e6e6e6;
+    font-size: 13px; margin-bottom: 20px;
+  }
+  #drop {
+    border: 2px dashed #3a3f52; border-radius: 12px;
+    padding: 40px 20px; text-align: center; cursor: pointer;
+    transition: border-color .2s, background .2s;
+  }
+  #drop.over { border-color: #6c8cff; background: #1e2333; }
+  #drop p { color: #8b90a0; font-size: 14px; }
+  #drop strong { color: #e6e6e6; }
+  #file { display: none; }
+  .status { margin-top: 20px; display: none; }
+  .bar-bg { background: #12141c; border-radius: 6px; height: 8px; overflow: hidden; }
+  .bar {
+    height: 100%; width: 0%; border-radius: 6px;
+    background: linear-gradient(90deg, #6c8cff, #9b6cff);
+    transition: width .4s;
+  }
+  .msg { font-size: 13px; color: #8b90a0; margin-top: 8px; }
+  .msg.err { color: #ff7070; }
+  .result { margin-top: 20px; display: none; gap: 10px; flex-direction: column; }
+  a.btn {
+    display: block; text-align: center; padding: 12px;
+    border-radius: 10px; text-decoration: none; font-weight: 600; font-size: 14px;
+  }
+  .btn.primary { background: #6c8cff; color: #fff; }
+  .btn.ghost { border: 1px solid #3a3f52; color: #e6e6e6; }
+  button.reset {
+    margin-top: 14px; width: 100%; padding: 10px; border-radius: 10px;
+    border: none; background: transparent; color: #8b90a0; cursor: pointer; font-size: 13px;
+  }
+  button.reset:hover { color: #e6e6e6; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>GLB → USDZ</h1>
+  <p class="sub">Convierte modelos 3D para AR en iOS</p>
+
+  <label for="api">URL del API (Function URL, sin / final)</label>
+  <input type="text" id="api" placeholder="https://xxxxx.lambda-url.us-east-1.on.aws">
+
+  <div id="drop">
+    <p><strong>Arrastra tu archivo .glb aquí</strong><br>o haz clic para seleccionarlo</p>
+  </div>
+  <input type="file" id="file" accept=".glb">
+
+  <div class="status" id="status">
+    <div class="bar-bg"><div class="bar" id="bar"></div></div>
+    <p class="msg" id="msg"></p>
+  </div>
+
+  <div class="result" id="result">
+    <a class="btn primary" id="download" download>⬇ Descargar USDZ</a>
+    <a class="btn ghost" id="arlink" rel="ar">Ver en AR (abrir en iPhone/iPad)</a>
+    <button class="reset" id="reset">Convertir otro modelo</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const MAX_MB = 30;
+
+// Recordar la URL del API
+$('api').value = localStorage.getItem('apiUrl') || '';
+$('api').addEventListener('change', e =>
+  localStorage.setItem('apiUrl', e.target.value.trim().replace(/\/$/, '')));
+
+// Drag & drop
+const drop = $('drop');
+drop.addEventListener('click', () => $('file').click());
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('over');
+  if (e.dataTransfer.files[0]) iniciar(e.dataTransfer.files[0]);
+});
+$('file').addEventListener('change', e => {
+  if (e.target.files[0]) iniciar(e.target.files[0]);
+});
+$('reset').addEventListener('click', () => location.reload());
+
+function ui(pct, texto, esError = false) {
+  $('status').style.display = 'block';
+  $('bar').style.width = pct + '%';
+  const m = $('msg');
+  m.textContent = texto;
+  m.className = 'msg' + (esError ? ' err' : '');
+}
+
+async function iniciar(file) {
+  const api = $('api').value.trim().replace(/\/$/, '');
+  if (!api) return ui(0, 'Primero pega la URL del API arriba.', true);
+  if (!file.name.toLowerCase().endsWith('.glb'))
+    return ui(0, 'El archivo debe ser .glb', true);
+  if (file.size > MAX_MB * 1024 * 1024)
+    return ui(0, `Máximo ${MAX_MB}MB (el archivo pesa ${(file.size/1048576).toFixed(1)}MB)`, true);
+
+  drop.style.pointerEvents = 'none';
+  drop.style.opacity = '.4';
+
+  try {
+    // 1. Crear job
+    ui(10, 'Creando trabajo…');
+    const r1 = await fetch(api + '/jobs', { method: 'POST' });
+    if (!r1.ok) throw new Error('El API respondió ' + r1.status);
+    const { job_id, upload_url } = await r1.json();
+
+    // 2. Subir a S3
+    ui(25, 'Subiendo modelo…');
+    const r2 = await fetch(upload_url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'model/gltf-binary' },
+      body: file
+    });
+    if (!r2.ok) throw new Error('Fallo la subida a S3 (' + r2.status + ')');
+
+    // 3. Sondear estado
+    ui(40, 'Convirtiendo… (la primera vez puede tardar ~1 min por el arranque en frío)');
+    let intentos = 0;
+    const poll = setInterval(async () => {
+      intentos++;
+      if (intentos > 90) { clearInterval(poll); return ui(90, 'Timeout: revisa los logs en CloudWatch.', true); }
+      try {
+        const r3 = await fetch(`${api}/jobs/${job_id}`);
+        const job = await r3.json();
+        if (job.status === 'done') {
+          clearInterval(poll);
+          ui(100, '¡Listo! ✨');
+          $('download').href = job.download_url;
+          $('download').setAttribute('download', file.name.replace(/\.glb$/i, '.usdz'));
+          $('arlink').href = job.download_url;
+          $('result').style.display = 'flex';
+        } else if (job.status === 'failed') {
+          clearInterval(poll);
+          ui(100, 'Error en la conversión: ' + (job.error || 'desconocido'), true);
+        } else {
+          ui(Math.min(40 + intentos * 2, 85), 'Convirtiendo… (' + job.status + ')');
+        }
+      } catch (_) { /* reintento silencioso */ }
+    }, 4000);
+
+  } catch (err) {
+    ui(0, err.message, true);
+    drop.style.pointerEvents = '';
+    drop.style.opacity = '';
+  }
+}
+</script>
+</body>
+</html>
