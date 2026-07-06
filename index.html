@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GLB → USDZ</title>
+<script type="module" src="https://unpkg.com/@google/model-viewer@4/dist/model-viewer.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -75,6 +76,12 @@
   </div>
 
   <div class="result" id="result">
+    <!-- Preview con PBR completo (metálico, esqueletos, animación) usando el
+         GLB local; el USDZ queda para el botón AR de iOS (ios-src). -->
+    <model-viewer id="preview" camera-controls autoplay ar ar-modes="quick-look"
+      shadow-intensity="1" exposure="1"
+      style="width:100%; height:320px; border-radius:12px; background:#12141c; display:none;">
+    </model-viewer>
     <a class="btn primary" id="download" download>⬇ Descargar USDZ</a>
     <a class="btn ghost" id="arlink" rel="ar">Ver en AR (abrir en iPhone/iPad)</a>
     <button class="reset" id="reset">Convertir otro modelo</button>
@@ -154,6 +161,10 @@ async function iniciar(file) {
           $('download').href = job.download_url;
           $('download').setAttribute('download', file.name.replace(/\.glb$/i, '.usdz'));
           $('arlink').href = job.download_url;
+          const mv = $('preview');
+          mv.src = URL.createObjectURL(file);   // preview local del GLB (PBR completo)
+          mv.iosSrc = job.download_url;         // AR Quick Look usa el USDZ convertido
+          mv.style.display = 'block';
           $('result').style.display = 'flex';
         } else if (job.status === 'failed') {
           clearInterval(poll);
